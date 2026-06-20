@@ -11,6 +11,7 @@ from pynput import mouse, keyboard
 # ==========================================
 # CONFIGURATION & STORAGE POLICIES
 # ==========================================
+DEBUG = False
 X_SECONDS = 2.0  
 HASH_THRESHOLD = 2  
 BASE_DIR = os.getcwd()
@@ -178,7 +179,8 @@ def process_and_commit_step(trigger_type, action_details=None):
             with open(current_log_file, "w") as f:
                 json.dump(log_data, f, indent=2)
                 
-            print(f"📸 [Step {step_counter:03d}] Saved via {trigger_type.upper()}")
+            if(DEBUG):
+                print(f"📸 [Step {step_counter:03d}] Saved via {trigger_type.upper()}")
         except Exception as e:
             print(f"❌ Processing Error: {e}")
 

@@ -30,37 +30,21 @@ def chat_interface_loop(session_dir, brain):
 
             if not user_prompt:
                 continue
-            if user_prompt.lower() in ['exit', 'quit']:
+            if user_prompt.lower() in ["exit", "quit"]:
                 emergency_shutdown(None, None)
-
-            # Relevance-based image selection, not just "last 3 regardless of question"
-            timeline, relevant_images = brain.prepare_context(session_dir, user_prompt=user_prompt)
-
-            if not timeline:
-                timeline = "No actions logged yet."
-
-            system_instructions = (
-                "You are an advanced local OS context assistant. Below is the text history timeline "
-                "of what the user has done, including short screen descriptions captured at the time. "
-                "Use it and the attached images to answer accurately.\n\n"
-                f"=== USER ACTIVITY TIMELINE ===\n{timeline}\n=============================="
-            )
 
             print("\n🤖 AI Assistant: ", end="", flush=True)
 
-            response_stream = brain.client.chat(
-                model=brain.model_name,
-                messages=[
-                    {"role": "system", "content": system_instructions},
-                    {"role": "user", "content": user_prompt, "images": relevant_images}
-                ],
-                options={"temperature": 0.3},
-                stream=True
-            )
-
-            for chunk in response_stream:
-                content = chunk.get('message', {}).get('content', '')
+            received_any_content = False
+            for content in brain.stream_query(session_dir, user_prompt=user_prompt):
+                received_any_content = True
                 print(content, end="", flush=True)
+
+            if not received_any_content:
+                print(
+                    "❌ Got an empty response from Ollama — the model may have just unloaded/reloaded. "
+                    "Run `ollama ps` in another terminal to check, then try again."
+                )
             print()
 
         except Exception as e:
@@ -68,11 +52,9 @@ def chat_interface_loop(session_dir, brain):
 
 
 if __name__ == "__main__":
-    brain = AIBrain(model_name="qwen3-vl:8b")
+    brain = AIBrain(chat_model="qwen3-vl:8b", tagger_model="moondream")
 
-    # Wire the recorder's background captioner to our model — this is what lets
-    # each screenshot get a caption without recorder.py needing to import agent.py.
-    recorder.set_captioner(brain.caption_image)
+    recorder.set_tagger(brain.tag_image)
 
     recorder.select_or_create_session()
     target_session = recorder.current_session_dir

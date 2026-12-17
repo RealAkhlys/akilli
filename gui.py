@@ -1,8 +1,7 @@
 import os
 import threading
-import datetime
 import customtkinter as ctk
-import recorder  # Your Phase 1 & 2 recorder script
+import recorder
 from agent import AIBrain
 
 # Set initial window styling
@@ -14,18 +13,18 @@ class AICopilotGUI(ctk.CTk):
     def __init__(self):
         super().__init__()
 
+        # IMPORTANT: this title must match recorder.GUI_WINDOW_TITLE_MARKER —
+        # that's how the recorder knows to pause itself while this window is
+        # focused, instead of recording your prompts as "user activity."
         self.title("AI Steps Copilot")
         self.geometry("900x600")
 
         # Initialize backend modules
-        self.brain = AIBrain(model_name="qwen3-vl:8b")
+        self.brain = AIBrain(chat_model="qwen3-vl:8b", tagger_model="moondream")
         self.selected_session_dir = None
         self.recording_active = False
 
-        # Wire the recorder's background captioner to our model — this is what
-        # lets each screenshot get a caption without recorder.py needing to
-        # import agent.py (avoids a circular import).
-        recorder.set_captioner(self.brain.caption_image)
+        recorder.set_tagger(self.brain.tag_image)
 
         # Configure Grid Layout
         self.grid_columnconfigure(0, weight=1, minsize=250)  # Sidebar
@@ -68,7 +67,14 @@ class AICopilotGUI(ctk.CTk):
         self.stop_btn.pack(fill="x", padx=20, pady=(5, 20))
 
         self.status_label = ctk.CTkLabel(self.sidebar, text="Status: Idle", text_color="gray", font=ctk.CTkFont(size=12))
-        self.status_label.pack(side="bottom", pady=20)
+        self.status_label.pack(side="bottom", pady=(0, 5))
+
+        self.focus_note_label = ctk.CTkLabel(
+            self.sidebar,
+            text="⏸ Recording auto-pauses\nwhile this window is focused",
+            text_color="gray", font=ctk.CTkFont(size=10), justify="center"
+        )
+        self.focus_note_label.pack(side="bottom", pady=(0, 15))
 
     def build_chat_area(self):
         """Creates the right panel featuring the main AI interactive stream."""
@@ -109,12 +115,14 @@ class AICopilotGUI(ctk.CTk):
         if selection == "✨ Create New Session":
             session_dir = recorder.init_new_session()
         else:
-            matched = next(s for s in self.sessions_list if s["name"] == selection)
+            matched = next((s for s in self.sessions_list if s["name"] == selection), None)
+            if not matched or not os.path.exists(matched["path"]):
+                self.append_to_chat(f"❌ Session '{selection}' no longer exists on disk. Please create a new session.")
+                return
             session_dir = recorder.resume_session(matched["path"])
 
         self.selected_session_dir = session_dir
 
-        # Start monitoring (heartbeat thread + mouse/keyboard listeners)
         recorder.start_monitoring()
         self.recording_active = True
 
@@ -126,7 +134,10 @@ class AICopilotGUI(ctk.CTk):
         self.entry_box.configure(state="normal")
         self.send_btn.configure(state="normal")
 
-        self.append_to_chat(f"Session setup complete. Monitoring started at Step {recorder.step_counter}.")
+        self.append_to_chat(
+            f"Session setup complete. Monitoring started at Step {recorder.step_counter}. "
+            f"(Recording auto-pauses while this window is focused.)"
+        )
 
     def stop_session_pipeline(self):
         """Stops the background listeners/heartbeat without closing the app."""
@@ -156,31 +167,18 @@ class AICopilotGUI(ctk.CTk):
         threading.Thread(target=self.async_ai_stream, args=(prompt,), daemon=True).start()
 
     def async_ai_stream(self, prompt):
-        """Queries local Ollama using an asynchronous processing thread."""
+        """Queries local Ollama (qwen3-vl, on demand) using an asynchronous processing thread."""
         try:
-            # Pass the prompt through so image selection is relevance-based,
-            # not just "the last 3 screenshots regardless of the question."
-            timeline, relevant_images = self.brain.prepare_context(self.selected_session_dir, user_prompt=prompt)
-            system_instructions = (
-                "You are an advanced local OS context assistant. Below is the text history timeline "
-                "of what the user has done, including short screen descriptions captured at the time. "
-                "Use it and the attached images (the ones most relevant to the question) to answer accurately.\n\n"
-                f"=== USER ACTIVITY TIMELINE ===\n{timeline}\n=============================="
-            )
-
-            response_stream = self.brain.client.chat(
-                model=self.brain.model_name,
-                messages=[
-                    {"role": "system", "content": system_instructions},
-                    {"role": "user", "content": prompt, "images": relevant_images}
-                ],
-                options={"temperature": 0.3},
-                stream=True
-            )
-
-            for chunk in response_stream:
-                content = chunk.get('message', {}).get('content', '')
+            received_any_content = False
+            for content in self.brain.stream_query(self.selected_session_dir, user_prompt=prompt):
+                received_any_content = True
                 self.after(0, lambda token=content: self.append_to_chat(token, tag_sender="AI"))
+
+            if not received_any_content:
+                self.after(0, lambda: self.append_to_chat(
+                    "❌ Got an empty response from Ollama — the model may have just unloaded/reloaded. "
+                    "Run `ollama ps` to check, then try asking again.\n"
+                ))
 
         except Exception as e:
             self.after(0, lambda err=e: self.append_to_chat(f"\n❌ Error: {err}\n"))

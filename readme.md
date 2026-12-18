@@ -1,28 +1,29 @@
 # akilli — Local AI Work Companion
 
-**akilli** is a local, privacy-first AI assistant that watches your screen activity, window titles, and input triggers, and lets you ask questions about what you have been working on using local vision models via [Ollama](https://ollama.com/).
+**akilli** is a privacy-first AI assistant that observes your active screen, window titles, and interaction triggers, and lets you ask questions about what you are working on—either **100% locally** within an **8 GB VRAM** budget via Ollama or via an **OpenAI-compatible API** (Gemini, OpenAI, OpenRouter).
 
-> It can observe your actions when enabled; it does not perform automated actions on your system.
+> It observes your actions when enabled; it does not perform automated actions on your system.
 
-## Features
+## Key Capabilities
 
-- **Passive Activity Recording (`recorder.py`)**: Captures screenshots on mouse clicks, Enter key presses, and periodic heartbeats (`X_SECONDS`), skipping near-duplicate frames via perceptual hashing (`HASH_THRESHOLD`).
-- **Auto-Pause on Copilot Focus**: Automatically pauses recording and keystroke buffering while the `AI Steps Copilot` GUI window is focused.
-- **Background Screenshot Tagging (`agent.py`)**: Uses a lightweight resident vision model (`moondream`) to generate short tags for captured screenshots, while `qwen3-vl:8b` handles interactive Q&A on demand with explicit VRAM handoff.
-- **Relevant Context Retrieval**: Matches your prompt against window titles, tags, and typed text, attaches the top matching screenshots (with temporal neighbors) labeled by step ID, and streams responses.
-- **Desktop GUI & CLI**: Run `gui.py` for the `customtkinter` desktop interface or `main.py` for the terminal streaming chat.
-- **Automatic Storage Cleanup**: Prunes sessions older than `MAX_SESSION_AGE_DAYS` or when total size exceeds `MAX_TOTAL_STORAGE_MB`.
+- **0 MB VRAM Background Indexing (`agent.py`, `recorder.py`)**: Uses CPU-based **RapidOCR** (`rapidocr-onnxruntime`) by default to extract on-screen text without consuming GPU VRAM, leaving the full 8 GB VRAM for the chat VLM. Optional `moondream` VLM tagging is still supported.
+- **Dual AI Backends (`agent.py`, `config.py`, `gui.py`)**:
+  - **Ollama (Local)**: Supports `qwen3-vl:8b`, `qwen3-vl:4b`, and `qwen2.5vl:3b` with a **Low VRAM Mode (8B)** switch (`num_ctx=4096`, `1` image, `20` timeline steps, `1024px` width) so 8B models fit within 8 GB GPUs.
+  - **API (OpenAI-Compat)**: Streams from any OpenAI-compatible endpoint (pre-configured for Google Gemini `gemini-3.5-flash-lite`; works with OpenAI/OpenRouter) using `0 MB` local VRAM. Set your key in **API Settings...** or via `AKILLI_API_KEY` / `GEMINI_API_KEY` / `OPENAI_API_KEY`.
+- **SQLite + FTS5 Storage (`storage.py`)**: Stores session steps in `activity.db` (WAL mode) with full-text BM25 search across window titles, OCR text, tags, and typed text, with read fallback for legacy `activity_log.json` sessions.
+- **Active-Monitor & Compressed Capture (`recorder.py`)**: Captures only the monitor containing the foreground window via `mss`, downscales to `1280px` JPEG, and skips near-duplicate frames (`hash_threshold=4`, `min_capture_interval_seconds=0.8`).
+- **Privacy Controls (`config.py`, `gui.py`)**: Global keystroke capture defaults to **OFF** (toggleable in the sidebar), and sensitive windows (`1Password`, `Bitwarden`, `KeePass`, `InPrivate`, `Incognito`) plus the `AI Steps Copilot` window itself are automatically excluded.
+- **Multi-Turn Copilot UI (`gui.py`, `main.py`)**: Features streaming answers, conversation history per session, quick-action chips (*"What's on my screen?"*, *"Summarize recent activity"*, *"Help with current error"*), and clickable attached screenshot previews.
 
-## Requirements
+## Setup
 
-- Python 3.11+ (tested on Python 3.14)
-- [Ollama](https://ollama.com/) running locally with:
-  - `qwen3-vl:8b` (chat / reasoning VLM)
-  - `moondream` (background screenshot tagger)
-- Python packages:
-  ```bash
-  pip install ollama customtkinter pillow imagehash pynput
-  ```
+1. Install Python dependencies:
+   ```bash
+   pip install -r requirements.txt
+   ```
+2. Choose a backend:
+   - **Local (Ollama)**: Install [Ollama](https://ollama.com/) and pull a model (e.g., `ollama pull qwen3-vl:8b` or `ollama pull qwen3-vl:4b`).
+   - **API**: Get an API key (e.g., from Google AI Studio) and enter it in **API Settings...** in the GUI sidebar.
 
 ## Usage
 
@@ -35,30 +36,12 @@
   python main.py
   ```
 
-## Configurable Parameters
+## Configuration
 
-In `recorder.py`:
-```python
-DEBUG = True
-X_SECONDS = 2.0
-HASH_THRESHOLD = 1
-BASE_DIR = os.getcwd()
+All defaults live in `config.py` and can be customized from the GUI sidebar (persisted to `akilli_config.json`, which is gitignored).
 
-MAX_TOTAL_STORAGE_MB = 1000
-MAX_SESSION_AGE_DAYS = 7
+## Tests
 
-TAG_MIN_INTERVAL_SECONDS = 6
-MAX_IMAGE_WIDTH = 1280
-```
-
-In `agent.py`:
-```python
-MAX_CONTEXT_IMAGES = 3
-MAX_TIMELINE_STEPS = 50
-VLM_MAX_IMAGE_WIDTH = 1280
-TOP_MATCHES_TO_EXPAND = 1
-
-CHAT_NUM_CTX = 8192
-TAGGER_KEEP_ALIVE = "60m"
-CHAT_MODEL_KEEP_ALIVE = "5m"
+```bash
+pytest tests/ -v
 ```

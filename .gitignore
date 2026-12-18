@@ -1,3 +1,5 @@
 session*/
 __pycache__/
 old/
+.pytest_cache/
+akilli_config.json

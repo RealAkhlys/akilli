@@ -1,0 +1,8 @@
+ollama>=0.6.0
+customtkinter>=5.2.0
+pillow>=11.0.0
+imagehash>=4.3.0
+pynput>=1.8.0
+mss>=9.0.0
+rapidocr-onnxruntime>=1.4.0
+pytest>=8.0.0

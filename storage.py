@@ -142,6 +142,37 @@ def update_step_annotations(
             conn.execute("UPDATE steps SET ocr_text = ? WHERE step_id = ?", (ocr_text, step_id))
 
 
+def prune_old_images(session_dir: str, keep_last: int = 100) -> int:
+    """Deletes image files beyond the newest `keep_last` steps while keeping OCR/timeline rows."""
+    if keep_last <= 0:
+        return 0
+    db_path = get_db_path(session_dir)
+    if not os.path.exists(db_path):
+        return 0
+
+    removed = 0
+    with _connect(session_dir) as conn:
+        rows = conn.execute(
+            """
+            SELECT step_id, image_path FROM steps
+            WHERE image_path IS NOT NULL
+            ORDER BY step_id DESC
+            LIMIT -1 OFFSET ?
+            """,
+            (keep_last,),
+        ).fetchall()
+        for row in rows:
+            abs_path = os.path.join(session_dir, row["image_path"])
+            if os.path.exists(abs_path):
+                try:
+                    os.remove(abs_path)
+                    removed += 1
+                except OSError:
+                    pass
+            conn.execute("UPDATE steps SET image_path = NULL WHERE step_id = ?", (row["step_id"],))
+    return removed
+
+
 def load_steps(session_dir: str, limit: int | None = None) -> list[dict]:
     """Loads session steps (newest `limit` if given, in chronological order)."""
     db_path = get_db_path(session_dir)

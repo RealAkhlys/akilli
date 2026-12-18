@@ -42,6 +42,7 @@ class AkilliConfig:
     base_dir: str = field(default_factory=os.getcwd)
     max_total_storage_mb: int = 1000
     max_session_age_days: int = 7
+    max_images_per_session: int = 100
 
     # Privacy
     capture_keystrokes: bool = False

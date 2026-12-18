@@ -46,6 +46,20 @@ def test_process_and_commit_step_saves_jpeg_and_sqlite(tmp_path, monkeypatch):
     assert step_id == 1
     steps = storage.load_steps(session_dir)
     assert len(steps) == 1
-    assert steps[0]["image_path"] == "images/step_001.jpg"
+    assert steps[0]["image_path"] == "images/step_001.webp"
     with Image.open(f"{session_dir}/{steps[0]['image_path']}") as saved:
         assert saved.width == settings.max_image_width
+
+
+def test_rename_and_delete_session(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "base_dir", str(tmp_path))
+    session_dir = recorder.init_new_session()
+
+    recorder.rename_session(session_dir, "Rust Study")
+    sessions = recorder.get_all_sessions()
+    assert len(sessions) == 1
+    assert sessions[0]["label"] == "Rust Study"
+    assert sessions[0]["display_name"].startswith("Rust Study (session_")
+
+    assert recorder.delete_session(session_dir) is True
+    assert recorder.get_all_sessions() == []

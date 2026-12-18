@@ -1,5 +1,6 @@
 import ctypes
 import ctypes.wintypes
+import json
 import os
 import platform
 import queue
@@ -243,13 +244,54 @@ def get_all_sessions():
                     total_size += os.path.getsize(os.path.join(root, f))
 
             creation_time = os.path.getctime(dir_path)
+            label = None
+            meta_path = os.path.join(dir_path, "session_meta.json")
+            if os.path.exists(meta_path):
+                try:
+                    with open(meta_path, "r", encoding="utf-8") as mf:
+                        label = (json.load(mf).get("label") or "").strip() or None
+                except Exception:
+                    label = None
+            display_name = f"{label} ({name})" if label else name
             sessions.append({
                 "name": name,
+                "label": label,
+                "display_name": display_name,
                 "path": dir_path,
                 "size_mb": total_size / (1024 * 1024),
                 "created_at": datetime.fromtimestamp(creation_time),
             })
     return sorted(sessions, key=lambda x: x["created_at"])
+
+
+def rename_session(session_path, label):
+    """Stores a user-friendly label in session_meta.json without breaking folder naming."""
+    clean_label = (label or "").strip()
+    meta_path = os.path.join(session_path, "session_meta.json")
+    if not clean_label:
+        if os.path.exists(meta_path):
+            os.remove(meta_path)
+        return None
+    tmp_path = f"{meta_path}.tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump({"label": clean_label}, f, indent=2, ensure_ascii=False)
+    os.replace(tmp_path, meta_path)
+    return clean_label
+
+
+def delete_session(session_path):
+    """Deletes a session folder from disk and clears active globals if it was loaded."""
+    global current_session_dir, current_images_dir, step_counter
+    if current_session_dir and os.path.abspath(current_session_dir) == os.path.abspath(session_path):
+        stop_monitoring()
+        _reset_session_state()
+        current_session_dir = ""
+        current_images_dir = ""
+        step_counter = 0
+    if os.path.exists(session_path):
+        shutil.rmtree(session_path)
+        return True
+    return False
 
 
 def enforce_storage_policies():
@@ -385,9 +427,9 @@ def process_and_commit_step(trigger_type, action_details=None, force=False):
             last_captured_window_title = window_title
             timestamp = now_dt.isoformat()
 
-            img_filename = f"step_{step_counter:03d}.jpg"
+            img_filename = f"step_{step_counter:03d}.webp"
             img_path = os.path.join(current_images_dir, img_filename)
-            screenshot.save(img_path, "JPEG", quality=85)
+            screenshot.save(img_path, "WEBP", quality=75)
 
             with input_lock:
                 text_input = "".join(input_buffer) if (input_buffer and settings.capture_keystrokes) else None
@@ -419,6 +461,8 @@ def process_and_commit_step(trigger_type, action_details=None, force=False):
             }
 
             storage.insert_step(current_session_dir, log_entry)
+            if settings.max_images_per_session > 0 and step_counter % 10 == 0:
+                storage.prune_old_images(current_session_dir, settings.max_images_per_session)
 
             if should_tag:
                 last_tag_time = datetime.now()

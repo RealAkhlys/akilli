@@ -120,3 +120,30 @@ def test_api_backend_streaming(tmp_path, monkeypatch):
     out = "".join(brain.stream_query(session_dir, "what is on screen"))
     assert out == "Hello API!"
 
+
+def test_broad_prompt_samples_distinct_windows(tmp_path):
+    session_dir = str(tmp_path / "session_broad")
+    images_dir = os.path.join(session_dir, "images")
+    os.makedirs(images_dir)
+    storage.init_db(session_dir)
+
+    titles = ["Microsoft Edge", "Yeni Metin Belgesi.txt", "VS Code", "VS Code", "VS Code"]
+    for i, title in enumerate(titles, start=1):
+        rel = f"images/step_{i:03d}.webp"
+        Image.new("RGB", (32, 32)).save(os.path.join(session_dir, rel))
+        storage.insert_step(session_dir, {
+            "timestamp": f"2026-12-18T03:00:0{i}",
+            "trigger": "timer_heartbeat",
+            "action": None,
+            "captured_text_input": None,
+            "window_title": title,
+            "image_path": rel,
+            "caption": None,
+            "ocr_text": None,
+        })
+
+    brain = agent.AIBrain()
+    _, images = brain.prepare_context(session_dir, user_prompt="check everything i did", max_images=3)
+    # Should pick Edge (1), Notepad (2), and newest VS Code (5) rather than 3, 4, 5
+    assert [os.path.basename(p) for p in images] == ["step_001.webp", "step_002.webp", "step_005.webp"]
+

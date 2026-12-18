@@ -55,3 +55,33 @@ def test_legacy_json_fallback(tmp_path):
     steps = storage.load_steps(session_dir, limit=1)
     assert len(steps) == 1
     assert steps[0]["step_id"] == 2
+
+
+def test_prune_old_images_keeps_ocr(tmp_path):
+    session_dir = str(tmp_path / "session_prune")
+    images_dir = os.path.join(session_dir, "images")
+    os.makedirs(images_dir)
+    storage.init_db(session_dir)
+
+    for i in range(1, 6):
+        rel = f"images/step_{i:03d}.webp"
+        with open(os.path.join(session_dir, rel), "wb") as f:
+            f.write(b"fakewebp")
+        storage.insert_step(session_dir, {
+            "timestamp": f"2026-12-18T03:00:0{i}",
+            "trigger": "timer_heartbeat",
+            "action": None,
+            "captured_text_input": None,
+            "window_title": "Editor",
+            "image_path": rel,
+            "caption": None,
+            "ocr_text": f"ocr text {i}",
+        })
+
+    removed = storage.prune_old_images(session_dir, keep_last=2)
+    assert removed == 3
+    steps = storage.load_steps(session_dir)
+    assert [s["image_path"] for s in steps] == [
+        None, None, None, "images/step_004.webp", "images/step_005.webp"
+    ]
+    assert [s["ocr_text"] for s in steps] == [f"ocr text {i}" for i in range(1, 6)]

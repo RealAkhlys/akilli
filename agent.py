@@ -156,8 +156,9 @@ class AIBrain:
         """
         self._last_selected_steps = []
         self._last_image_labels = []
-        _, default_max_images, max_timeline_steps, _ = settings.effective_chat_params()
+        num_ctx, default_max_images, max_timeline_steps, _ = settings.effective_chat_params()
         max_imgs = max_images or default_max_images
+        ocr_snippet_len = 100 if num_ctx <= 4096 else 250
 
         if not session_dir:
             return "No session selected.", []
@@ -177,7 +178,7 @@ class AIBrain:
                 action_desc += f" | Typed: \"{clean_text}\""
             ocr_text = step.get("ocr_text")
             if ocr_text:
-                snippet = ocr_text[:100] + ("..." if len(ocr_text) > 100 else "")
+                snippet = ocr_text[:ocr_snippet_len] + ("..." if len(ocr_text) > ocr_snippet_len else "")
                 action_desc += f" | OCR: {snippet}"
             tag_text = step.get("caption")
             if tag_text and tag_text != "(not tagged - throttled)":
@@ -209,20 +210,51 @@ class AIBrain:
         self._last_image_labels = image_labels
         return full_text_timeline, image_paths
 
+    def _fallback_distinct_windows(self, steps_with_images, max_images):
+        """
+        Walks backward and picks the newest screenshot from up to `max_images`
+        distinct window titles, filling any remaining slots with recent frames.
+        """
+        selected = []
+        seen_ids = set()
+        seen_windows = set()
+
+        for s in reversed(steps_with_images):
+            title = (s.get("window_title") or "").strip().lower()
+            if title and title not in seen_windows:
+                selected.append(s)
+                seen_ids.add(s["step_id"])
+                seen_windows.add(title)
+                if len(selected) >= max_images:
+                    break
+
+        if len(selected) < max_images:
+            for s in reversed(steps_with_images):
+                if s["step_id"] not in seen_ids:
+                    selected.append(s)
+                    seen_ids.add(s["step_id"])
+                    if len(selected) >= max_images:
+                        break
+
+        selected.sort(key=lambda s: s["step_id"])
+        return selected
+
     def _select_relevant_steps(self, steps_with_images, user_prompt, max_images, session_dir=None):
         """
         Scores steps by FTS5/keyword overlap and recency, then expands top
         matches with immediate temporal neighbors in chronological order.
         """
         if not user_prompt:
-            return steps_with_images[-max_images:]
+            return self._fallback_distinct_windows(steps_with_images, max_images)
 
         tokens = re.findall(r"\w+", user_prompt.lower())
         is_recency_query = any(t in _RECENCY_WORDS for t in tokens)
         keywords = {w for w in tokens if len(w) >= 2 and w not in _STOPWORDS and w not in _RECENCY_WORDS}
+        # Also include simple singular forms (e.g. "films" -> "film") so plurals match window/OCR text
+        keywords |= {kw[:-1] for kw in list(keywords) if len(kw) >= 4 and kw.endswith("s")}
 
         if not keywords:
-            return steps_with_images[-max_images:]
+            return self._fallback_distinct_windows(steps_with_images, max_images)
 
         fts_ids = set()
         if session_dir:
@@ -254,7 +286,7 @@ class AIBrain:
                 scored.append((score, s["step_id"], s))
 
         if not scored:
-            return steps_with_images[-max_images:]
+            return self._fallback_distinct_windows(steps_with_images, max_images)
 
         scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
         if max_images == 1:
